@@ -1296,6 +1296,7 @@
         .then(function(res) { return res.json(); })
         .then(function(data) {
           if (data.success) {
+            if (window.FFSource) window.FFSource.track('sourcing', { email: payload.email, phone: (payload.whatsappCode || '') + (payload.whatsapp || ''), name: (payload.firstName + ' ' + payload.lastName).trim(), product: (payload.brand + ' ' + payload.itemName).trim() });
             form.innerHTML = '<div class="ps-form__success">' +
               '<div class="ps-form__success-mark" aria-hidden="true">' +
               '<svg width="16" height="12" viewBox="0 0 16 12" fill="none"><path d="M1 6L5.5 10.5L15 1" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
