@@ -13,7 +13,7 @@
   API for other theme code and the chat widget:
     window.FFSource.get()                  -> { first: {...}, last: {...} }
     window.FFSource.track(type, extra)     -> type: chat | offer | sourcing | consign | whatsapp
-                                              extra: { email, phone, name, product }
+                                              extra: { email, phone, name, product, button }
 
   Rendered once, in <head> of layout/theme.liquid.
 {%- endcomment -%}
@@ -106,17 +106,21 @@
   // WhatsApp taps: links to a WhatsApp number anywhere on the page (product page,
   // contact page, chat widget), but not "share this article on WhatsApp" links.
   var lastWa = 0;
-  function waTapped() { var n = Date.now(); if (n - lastWa < 30000) return; lastWa = n; track('whatsapp'); }
+  // `button` is the wording on the link tapped ("ASK OUR TEAM TO SOURCE", "CHAT TO OUR TEAM ON WHATSAPP"…),
+  // so the admin can tell a sourcing ask from a general chat.
+  function waTapped(button) { var n = Date.now(); if (n - lastWa < 30000) return; lastWa = n; track('whatsapp', button ? { button: button } : null); }
   function isWaChat(url) { return /(^|\/\/)(wa\.me\/\d|api\.whatsapp\.com\/send\?[^#]*phone=\d|web\.whatsapp\.com\/send\?[^#]*phone=\d)/i.test(String(url || '')); }
   document.addEventListener('click', function (e) {
     var a = e.target && e.target.closest ? e.target.closest('a') : null;
     if (!a) return;
-    if (isWaChat(a.getAttribute('href')) || /(^|\s)ff-wa(-link|-head)?(\s|$)/.test(a.className || '')) waTapped();
+    if (isWaChat(a.getAttribute('href')) || /(^|\s)ff-wa(-link|-head)?(\s|$)/.test(a.className || '')) {
+      waTapped((a.textContent || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 60));
+    }
   }, true);
   // The floating WhatsApp button opens its chat with window.open rather than a link.
   try {
     var nativeOpen = window.open;
-    window.open = function (url) { try { if (isWaChat(url)) waTapped(); } catch (e) {} return nativeOpen.apply(window, arguments); };
+    window.open = function (url) { try { if (isWaChat(url)) waTapped('Floating WhatsApp button'); } catch (e) {} return nativeOpen.apply(window, arguments); };
   } catch (e) {}
 
   window.FFSource = { get: get, track: track };
