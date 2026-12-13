@@ -2647,6 +2647,7 @@
     .then(function(r) { return r.json(); })
     .then(function(data) {
       if (data.success) {
+        if (window.FFSource) window.FFSource.track('offer', { email: email, phone: phone, name: (fname + ' ' + lname).trim(), product: productTitle });
         document.getElementById('ff-offer-form-wrap').style.display = 'none';
         document.getElementById('ff-offer-success').style.display = 'block';
       } else {
