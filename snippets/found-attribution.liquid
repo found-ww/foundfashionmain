@@ -5,6 +5,10 @@
   ad click IDs (Google gclid / gbraid / wbraid, Meta fbclid), UTM tags, the
   referring site and the landing page. Nothing is sent anywhere on page view.
 
+  Consent: nothing is stored on, or read from, the visitor's device until they
+  allow analytics in the cookie banner. If they later withdraw it, what was
+  stored is deleted. Without consent an enquiry is still counted, anonymously.
+
   When the visitor makes an enquiry (starts a chat, makes an offer, sends a
   sourcing or consignment request, taps a WhatsApp link) the source is reported
   to the Found Fashion admin (/api/track), so chats, offers, sourcing requests
@@ -28,22 +32,24 @@
   var NOT_A_SOURCE = /(^|\.)(found-fashion\.com|myshopify\.com|shopify\.com|shop\.app|paypal\.com|klarna\.com|stripe\.com|clearpay\.co\.uk|afterpay\.com)$/i;
   var PARAMS = { utm_source: 'us', utm_medium: 'um', utm_campaign: 'uc', gclid: 'gclid', gbraid: 'gbraid', wbraid: 'wbraid', gad_campaignid: 'gad', fbclid: 'fbclid', srsltid: 'srsltid' };
 
-  function read(store, key) { try { return JSON.parse(store.getItem(key) || 'null'); } catch (e) { return null; } }
-  function write(store, key, val) { try { store.setItem(key, JSON.stringify(val)); } catch (e) {} }
-  // Keep it for the visit always; keep it across visits only where analytics
-  // storage is allowed (Shopify's customer privacy API, when the store uses it).
-  function mayPersist() {
+  function read(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; } }
+  function write(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {} }
+  function forget() { try { localStorage.removeItem(K_FIRST); localStorage.removeItem(K_LAST); sessionStorage.removeItem(K_FIRST); sessionStorage.removeItem(K_LAST); } catch (e) {} }
+
+  // Consent: nothing is read from or written to the device until the visitor has
+  // allowed analytics in the cookie banner (Shopify's customer privacy API). Until
+  // that API has loaded we treat the answer as "no".
+  function allowed() {
     try {
       var cp = window.Shopify && window.Shopify.customerPrivacy;
-      if (cp && typeof cp.analyticsProcessingAllowed === 'function') return !!cp.analyticsProcessingAllowed();
-    } catch (e) {}
-    return true;
+      return !!(cp && typeof cp.analyticsProcessingAllowed === 'function' && cp.analyticsProcessingAllowed());
+    } catch (e) { return false; }
   }
-  function load(key) { return read(sessionStorage, key) || read(localStorage, key); }
-  function save(key, val) { write(sessionStorage, key, val); if (mayPersist()) write(localStorage, key, val); }
   function informative(t) { return !!(t && (t.ref || t.us || t.gclid || t.gbraid || t.wbraid || t.gad || t.fbclid || t.srsltid)); }
 
-  function currentTouch() {
+  // How this page view arrived, from the address bar and referrer only. Held in
+  // memory; it is saved by sync() if and when analytics is allowed.
+  var arrival = (function () {
     var t = { ts: new Date().toISOString(), lp: location.pathname.slice(0, 200) };
     try {
       var q = new URLSearchParams(location.search);
@@ -56,38 +62,55 @@
       }
     } catch (e) {}
     return t;
-  }
+  })();
 
-  function capture() {
-    var now = currentTouch();
-    var first = load(K_FIRST);
+  // Save this page view's arrival (once), or wipe everything if analytics is not
+  // allowed, which also covers a visitor withdrawing consent.
+  var saved = false;
+  function sync() {
+    if (!allowed()) { forget(); saved = false; return; }
+    if (saved) return;
+    saved = true;
+    var first = read(K_FIRST);
     if (first && first.ts && Date.now() - Date.parse(first.ts) > MAX_AGE_MS) first = null;
-    if (informative(now)) {
+    if (informative(arrival)) {
       // A real arrival: always the latest touch; also the first touch if we had
       // none, or only knew "direct" (which tells us nothing).
-      save(K_LAST, now);
-      if (!informative(first)) save(K_FIRST, now);
+      write(K_LAST, arrival);
+      if (!informative(first)) write(K_FIRST, arrival);
     } else if (!first) {
-      save(K_FIRST, now); // typed the address / bookmark: direct
-    } else if (!read(localStorage, K_FIRST) && mayPersist()) {
-      // Consent arrived after the first page view: keep what the visit recorded.
-      write(localStorage, K_FIRST, first);
-      var last = read(sessionStorage, K_LAST); if (last) write(localStorage, K_LAST, last);
+      write(K_FIRST, arrival); // typed the address / bookmark: direct
     }
   }
-  try { capture(); } catch (e) {}
-  document.addEventListener('visitorConsentCollected', function () { try { capture(); } catch (e) {} });
+  function trySync() { try { sync(); } catch (e) {} }
+  trySync();
+  // The privacy API loads after this script, and the visitor may answer the
+  // banner at any time, so check again at each of those moments.
+  try {
+    if (window.Shopify && typeof window.Shopify.loadFeatures === 'function') {
+      window.Shopify.loadFeatures([{ name: 'consent-tracking-api', version: '0.1' }], trySync);
+    }
+  } catch (e) {}
+  document.addEventListener('DOMContentLoaded', trySync);
+  window.addEventListener('load', trySync);
+  document.addEventListener('visitorConsentCollected', trySync);
 
   function get() {
-    var first = load(K_FIRST), last = load(K_LAST);
-    var out = {}; if (first) out.first = first; if (last) out.last = last;
+    trySync();
+    var out = {};
+    if (!allowed()) return out;
+    var first = read(K_FIRST), last = read(K_LAST);
+    if (first) out.first = first; if (last) out.last = last;
     return out;
   }
 
   function track(type, extra) {
     try {
-      var body = { type: type, page: (location.pathname + location.search).slice(0, 300), source: get() };
-      try { var cid = localStorage.getItem('ff_chat_cid'); if (cid) body.cid = cid; } catch (e) {}
+      // Without analytics consent the enquiry is still counted, but anonymously:
+      // no source, no browser id, and no query string (it can carry ad click IDs).
+      var ok = allowed();
+      var body = { type: type, page: (ok ? location.pathname + location.search : location.pathname).slice(0, 300), source: get() };
+      if (ok) { try { var cid = localStorage.getItem('ff_chat_cid'); if (cid) body.cid = cid; } catch (e) {} }
       if (PRODUCT) body.product = PRODUCT;
       extra = extra || {};
       for (var k in extra) { if (extra[k] != null && extra[k] !== '') body[k] = String(extra[k]).slice(0, 300); }
