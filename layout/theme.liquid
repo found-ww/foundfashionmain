@@ -224,7 +224,6 @@ window.addEventListener('load', function() {
     </script>
 
     {% render 'microdata-schema' %}
-  {% render 'bon-loyalty' %}
   <style>
     /* The chat widget pins itself to the bottom of the screen, where it lands on
        top of the mobile sticky bar's buttons: below 768px it pins .ff-launch
@@ -323,8 +322,6 @@ window.addEventListener('load', function() {
 
       {% section 'footer' %}
     </div>
-
-{% include 'swymSnippet' %}
 
 <script src="{{ 'seedgrow-whatsapp-init.js' | asset_url }}" defer="defer"></script><script src="{{ 'seedgrow-whatsapp-lib.js' | asset_url }}" defer="defer"></script>{{'tiny-img-link-preloader.js' | asset_url | script_tag }}
 
