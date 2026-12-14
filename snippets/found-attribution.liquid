@@ -82,17 +82,26 @@
       write(K_FIRST, arrival); // typed the address / bookmark: direct
     }
   }
-  function trySync() { try { sync(); } catch (e) {} }
+  // Shopify only loads its privacy API by itself when it shows the banner. Where
+  // no banner is needed (or the visitor answered it on an earlier visit) we have
+  // to ask for it, and Shopify's loader does not exist yet when this script runs
+  // in <head>, so keep asking at each later moment until the request is made.
+  var apiRequested = false;
+  function requestApi() {
+    if (apiRequested) return;
+    try {
+      if (window.Shopify && window.Shopify.customerPrivacy) { apiRequested = true; return; }
+      if (window.Shopify && typeof window.Shopify.loadFeatures === 'function') {
+        apiRequested = true;
+        window.Shopify.loadFeatures([{ name: 'consent-tracking-api', version: '0.1' }], function () { try { sync(); } catch (e) {} });
+      }
+    } catch (e) {}
+  }
+  function trySync() { requestApi(); try { sync(); } catch (e) {} }
   trySync();
-  // The privacy API loads after this script, and the visitor may answer the
-  // banner at any time, so check again at each of those moments.
-  try {
-    if (window.Shopify && typeof window.Shopify.loadFeatures === 'function') {
-      window.Shopify.loadFeatures([{ name: 'consent-tracking-api', version: '0.1' }], trySync);
-    }
-  } catch (e) {}
   document.addEventListener('DOMContentLoaded', trySync);
   window.addEventListener('load', trySync);
+  // The visitor may answer the banner at any time.
   document.addEventListener('visitorConsentCollected', trySync);
 
   function get() {
