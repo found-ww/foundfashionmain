@@ -39,12 +39,16 @@
   // Consent: nothing is read from or written to the device until the visitor has
   // allowed analytics in the cookie banner (Shopify's customer privacy API). Until
   // that API has loaded we treat the answer as "no".
-  function allowed() {
+  // true / false once Shopify's privacy API has answered; null while it has not
+  // loaded yet, when we do not know either way.
+  function consent() {
     try {
       var cp = window.Shopify && window.Shopify.customerPrivacy;
-      return !!(cp && typeof cp.analyticsProcessingAllowed === 'function' && cp.analyticsProcessingAllowed());
-    } catch (e) { return false; }
+      if (!cp || typeof cp.analyticsProcessingAllowed !== 'function') return null;
+      return !!cp.analyticsProcessingAllowed();
+    } catch (e) { return null; }
   }
+  function allowed() { return consent() === true; }
   function informative(t) { return !!(t && (t.ref || t.us || t.gclid || t.gbraid || t.wbraid || t.gad || t.fbclid || t.srsltid)); }
 
   // How this page view arrived, from the address bar and referrer only. Held in
@@ -64,11 +68,16 @@
     return t;
   })();
 
-  // Save this page view's arrival (once), or wipe everything if analytics is not
-  // allowed, which also covers a visitor withdrawing consent.
+  // Save this page view's arrival (once) when analytics is allowed; wipe everything
+  // when the visitor has said no, which also covers withdrawing consent.
   var saved = false;
   function sync() {
-    if (!allowed()) { forget(); saved = false; return; }
+    var c = consent();
+    // Not known yet (the privacy API loads after this script on every page): touch
+    // nothing. Wiping here would erase a consenting visitor's saved source on each
+    // page view, before the API has had the chance to say they consented.
+    if (c === null) return;
+    if (c === false) { forget(); saved = false; return; }
     if (saved) return;
     saved = true;
     var first = read(K_FIRST);
