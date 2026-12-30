@@ -141,7 +141,7 @@
         navigator.sendBeacon(ENDPOINT, new Blob([json], { type: 'text/plain' }));
       }
       if (typeof window.gtag === 'function') window.gtag('event', 'generate_lead', { lead_type: type });
-      // Let other snippets (the ChatGPT Ads pixel) react to the enquiry. Carries the type only.
+      // Let other snippets (chatgpt-ads-enquiries) react to the enquiry. Carries the type only.
       try { document.dispatchEvent(new CustomEvent('ff:lead', { detail: { type: type } })); } catch (e) {}
     } catch (e) {}
   }
