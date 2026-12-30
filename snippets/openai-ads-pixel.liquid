@@ -13,7 +13,16 @@
   Debug: OpenAI's debug mode is off for visitors. Add ?oaiq_debug=1 to any page
   URL to switch it on for that page view while checking the installation.
 
+  Events: besides the base installation, enquiries are reported when they happen
+  (they arrive as "ff:lead" events from snippets/found-attribution.liquid):
+    offer, sourcing request  -> lead_created (OpenAI standard event)
+    chat started             -> custom event chat_started
+    WhatsApp link tapped     -> custom event whatsapp_tapped
+  No names, emails, phone numbers or message text are sent, only that it happened.
+
   Checkout pages do not run theme code, so purchases are not measured from here.
+  They are reported by a Shopify custom pixel (Settings -> Customer events); its
+  source is docs/shopify-openai-ads-pixel.js in the found-fashion-admin repo.
 
   Rendered once, in <head> of layout/theme.liquid.
 {%- endcomment -%}
@@ -56,6 +65,17 @@
     } catch (e) {}
   }
   function check() { requestApi(); if (marketingConsent() === true) load(); }
+
+  // Enquiries. Ignored unless the pixel has been loaded, which means marketing was allowed.
+  document.addEventListener('ff:lead', function (e) {
+    try {
+      if (!loaded || typeof window.oaiq !== 'function') return;
+      var type = e && e.detail && e.detail.type;
+      if (type === 'offer' || type === 'sourcing') window.oaiq('measure', 'lead_created', { type: 'customer_action' });
+      else if (type === 'chat') window.oaiq('measure', 'custom', { type: 'custom' }, { custom_event_name: 'chat_started' });
+      else if (type === 'whatsapp') window.oaiq('measure', 'custom', { type: 'custom' }, { custom_event_name: 'whatsapp_tapped' });
+    } catch (err) {}
+  });
 
   check();
   document.addEventListener('DOMContentLoaded', check);
