@@ -2,7 +2,7 @@
   Visitor source tracking (first-party).
 
   Remembers how this browser first arrived, and how it most recently arrived:
-  ad click IDs (Google gclid / gbraid / wbraid, Meta fbclid), UTM tags, the
+  ad click IDs (Google gclid / gbraid / wbraid, Meta fbclid, ChatGPT oppref), UTM tags, the
   referring site and the landing page. Nothing is sent anywhere on page view.
 
   Consent: nothing is stored on, or read from, the visitor's device until they
@@ -30,7 +30,7 @@
   var PRODUCT = {% if template.name == 'product' and product %}{{ product.title | json }}{% else %}''{% endif %};
   // Our own pages, and checkout / payment hops, are not "where they came from".
   var NOT_A_SOURCE = /(^|\.)(found-fashion\.com|myshopify\.com|shopify\.com|shop\.app|paypal\.com|klarna\.com|stripe\.com|clearpay\.co\.uk|afterpay\.com)$/i;
-  var PARAMS = { utm_source: 'us', utm_medium: 'um', utm_campaign: 'uc', gclid: 'gclid', gbraid: 'gbraid', wbraid: 'wbraid', gad_campaignid: 'gad', fbclid: 'fbclid', srsltid: 'srsltid' };
+  var PARAMS = { utm_source: 'us', utm_medium: 'um', utm_campaign: 'uc', gclid: 'gclid', gbraid: 'gbraid', wbraid: 'wbraid', gad_campaignid: 'gad', fbclid: 'fbclid', srsltid: 'srsltid', oppref: 'oppref' };
 
   function read(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; } }
   function write(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {} }
@@ -49,7 +49,7 @@
     } catch (e) { return null; }
   }
   function allowed() { return consent() === true; }
-  function informative(t) { return !!(t && (t.ref || t.us || t.gclid || t.gbraid || t.wbraid || t.gad || t.fbclid || t.srsltid)); }
+  function informative(t) { return !!(t && (t.ref || t.us || t.gclid || t.gbraid || t.wbraid || t.gad || t.fbclid || t.srsltid || t.oppref)); }
 
   // How this page view arrived, from the address bar and referrer only. Held in
   // memory; it is saved by sync() if and when analytics is allowed.
@@ -141,6 +141,8 @@
         navigator.sendBeacon(ENDPOINT, new Blob([json], { type: 'text/plain' }));
       }
       if (typeof window.gtag === 'function') window.gtag('event', 'generate_lead', { lead_type: type });
+      // Let other snippets (chatgpt-ads-enquiries) react to the enquiry. Carries the type only.
+      try { document.dispatchEvent(new CustomEvent('ff:lead', { detail: { type: type } })); } catch (e) {}
     } catch (e) {}
   }
 

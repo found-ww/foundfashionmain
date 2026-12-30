@@ -1,0 +1,80 @@
+{%- comment -%}
+  ChatGPT Ads: report enquiries.
+
+  The ChatGPT Ads measurement pixel itself is installed by OpenAI's "ChatGPT"
+  Shopify app. That app reports the standard shop events (page and product
+  views, cart, checkout, purchase) and saves the ad click ID in the first-party
+  cookie `__oppref`. It knows nothing about our enquiries, which is how most
+  sales here start. This snippet fills that gap. It does NOT load OpenAI's SDK
+  or initialise the pixel a second time.
+
+  When a visitor who arrived from a ChatGPT ad makes an enquiry, one event is
+  sent to OpenAI using its documented image-tag endpoint
+  (https://developers.openai.com/ads/image-tag):
+    offer, sourcing request  -> lead_created (standard event)
+    chat started             -> custom event chat_started
+    WhatsApp link tapped     -> custom event whatsapp_tapped
+  Enquiries arrive as "ff:lead" events from snippets/found-attribution.liquid.
+
+  What is sent: the pixel ID, the event name, a random event ID and the ad click
+  ID. No name, email, phone number, message text or page address.
+
+  When it is sent: only if the visitor has allowed marketing (Shopify's customer
+  privacy API) AND the `__oppref` cookie is present, meaning they clicked one of
+  our ChatGPT ads in the last 30 days. Everyone else: nothing is sent.
+
+  Rendered once, in <head> of layout/theme.liquid.
+{%- endcomment -%}
+<script>
+(function () {
+  if (window.__ffChatgptAds) return; window.__ffChatgptAds = true;
+  var PIXEL_ID = 'XdT3BxMa79jFmt2zZWTv69';
+  var ENDPOINT = 'https://bzr.openai.com/v1/sdk/events';
+  var EVENTS = {
+    offer:    { event: 'lead_created', type: 'customer_action' },
+    sourcing: { event: 'lead_created', type: 'customer_action' },
+    chat:     { event: 'custom', type: 'custom', name: 'chat_started' },
+    whatsapp: { event: 'custom', type: 'custom', name: 'whatsapp_tapped' }
+  };
+
+  function marketingAllowed() {
+    try {
+      var cp = window.Shopify && window.Shopify.customerPrivacy;
+      return !!(cp && typeof cp.marketingAllowed === 'function' && cp.marketingAllowed());
+    } catch (e) { return false; }
+  }
+  // The ad click ID the ChatGPT app saved when the visitor arrived from an ad.
+  function clickId() {
+    try {
+      var m = document.cookie.match(/(?:^|;\s*)__oppref=([^;]*)/);
+      var v = m ? decodeURIComponent(m[1]) : '';
+      return /^[A-Za-z0-9_-]{1,128}$/.test(v) ? v : '';
+    } catch (e) { return ''; }
+  }
+  function uuid() {
+    try { return crypto.randomUUID(); } catch (e) { return 'ff-' + Date.now() + '-' + Math.random().toString(16).slice(2); }
+  }
+
+  document.addEventListener('ff:lead', function (e) {
+    try {
+      var spec = EVENTS[e && e.detail && e.detail.type];
+      if (!spec || !marketingAllowed()) return;
+      var oppref = clickId();
+      if (!oppref) return;
+      var q = 'pid=' + encodeURIComponent(PIXEL_ID) +
+        '&event=' + encodeURIComponent(spec.event) +
+        (spec.name ? '&custom_event_name=' + encodeURIComponent(spec.name) : '') +
+        '&event_id=' + encodeURIComponent(uuid()) +
+        '&oppref=' + encodeURIComponent(oppref) +
+        '&' + encodeURIComponent('data[type]') + '=' + encodeURIComponent(spec.type);
+      var url = ENDPOINT + '?' + q;
+      // keepalive lets it finish while the browser opens WhatsApp or navigates.
+      if (window.fetch) {
+        fetch(url, { method: 'GET', mode: 'no-cors', credentials: 'omit', keepalive: true, referrerPolicy: 'no-referrer' }).catch(function () {});
+      } else {
+        new Image().src = url;
+      }
+    } catch (err) {}
+  });
+})();
+</script>
