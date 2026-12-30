@@ -1,0 +1,65 @@
+{%- comment -%}
+  OpenAI (ChatGPT) Ads measurement pixel.
+
+  Loads OpenAI's `oaiq` SDK and initialises it with our pixel ID, so ChatGPT Ads
+  can measure visits that come from our adverts there.
+
+  Consent: this is an advertising pixel, so it is loaded only once the visitor
+  has allowed marketing in the cookie banner (Shopify's customer privacy API),
+  or is in a region where we are not required to ask. Until then nothing is
+  requested from OpenAI and no cookie is set. A visitor who later withdraws
+  consent stops getting the pixel from their next page view.
+
+  Debug: OpenAI's debug mode is off for visitors. Add ?oaiq_debug=1 to any page
+  URL to switch it on for that page view while checking the installation.
+
+  Checkout pages do not run theme code, so purchases are not measured from here.
+
+  Rendered once, in <head> of layout/theme.liquid.
+{%- endcomment -%}
+<script>
+(function () {
+  if (window.__ffOaiq) return; window.__ffOaiq = true;
+  var PIXEL_ID = 'XdT3BxMa79jFmt2zZWTv69';
+  var loaded = false;
+
+  // true / false once Shopify's privacy API has answered; null while it has not loaded.
+  function marketingConsent() {
+    try {
+      var cp = window.Shopify && window.Shopify.customerPrivacy;
+      if (!cp || typeof cp.marketingAllowed !== 'function') return null;
+      return !!cp.marketingAllowed();
+    } catch (e) { return null; }
+  }
+
+  function load() {
+    if (loaded) return; loaded = true;
+    var debug = false;
+    try { debug = /(^|[?&])oaiq_debug=1(&|$)/.test(location.search); } catch (e) {}
+    // OpenAI's installation snippet, unchanged apart from the debug flag.
+    !function(w,d,s,u){if(w.oaiq)return;var q=function(){q.q.push(arguments)};q.q=[];w.oaiq=q;var j=d.createElement(s);j.async=1;j.src=u;var f=d.getElementsByTagName(s)[0];f.parentNode.insertBefore(j,f);}(window,document,"script","https://bzrcdn.openai.com/sdk/oaiq.min.js");
+    window.oaiq("init", { pixelId: PIXEL_ID, debug: debug });
+  }
+
+  // Shopify only loads its privacy API by itself when it shows the banner, and
+  // its loader does not exist yet when this runs in <head>, so ask at each later
+  // moment until the request has been made.
+  var apiRequested = false;
+  function requestApi() {
+    if (apiRequested) return;
+    try {
+      if (window.Shopify && window.Shopify.customerPrivacy) { apiRequested = true; return; }
+      if (window.Shopify && typeof window.Shopify.loadFeatures === 'function') {
+        apiRequested = true;
+        window.Shopify.loadFeatures([{ name: 'consent-tracking-api', version: '0.1' }], check);
+      }
+    } catch (e) {}
+  }
+  function check() { requestApi(); if (marketingConsent() === true) load(); }
+
+  check();
+  document.addEventListener('DOMContentLoaded', check);
+  window.addEventListener('load', check);
+  document.addEventListener('visitorConsentCollected', check);
+})();
+</script>
