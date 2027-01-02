@@ -5,9 +5,14 @@
   ad click IDs (Google gclid / gbraid / wbraid, Meta fbclid, ChatGPT oppref), UTM tags, the
   referring site and the landing page. Nothing is sent anywhere on page view.
 
-  Consent: nothing is stored on, or read from, the visitor's device until they
-  allow analytics in the cookie banner. If they later withdraw it, what was
-  stored is deleted. Without consent an enquiry is still counted, anonymously.
+  Two levels, depending on the cookie banner (Shopify's customer privacy API):
+    - Every visitor: the source is kept for the visit only, in the tab's session
+      storage, and is gone when the tab closes. An enquiry made during that
+      visit carries it. No browser identifier is sent, so visits cannot be linked.
+    - Visitors who allow analytics: the source is also kept across visits, for up
+      to 90 days, and enquiries carry a browser identifier so that a later
+      purchase can be tied to the earlier enquiry. Withdrawing consent deletes
+      what was kept across visits.
 
   When the visitor makes an enquiry (starts a chat, makes an offer, sends a
   sourcing or consignment request, taps a WhatsApp link) the source is reported
@@ -32,13 +37,16 @@
   var NOT_A_SOURCE = /(^|\.)(found-fashion\.com|myshopify\.com|shopify\.com|shop\.app|paypal\.com|klarna\.com|stripe\.com|clearpay\.co\.uk|afterpay\.com)$/i;
   var PARAMS = { utm_source: 'us', utm_medium: 'um', utm_campaign: 'uc', gclid: 'gclid', gbraid: 'gbraid', wbraid: 'wbraid', gad_campaignid: 'gad', fbclid: 'fbclid', srsltid: 'srsltid', oppref: 'oppref' };
 
-  function read(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; } }
-  function write(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {} }
-  function forget() { try { localStorage.removeItem(K_FIRST); localStorage.removeItem(K_LAST); sessionStorage.removeItem(K_FIRST); sessionStorage.removeItem(K_LAST); } catch (e) {} }
+  // Two stores: the tab's session storage (this visit only) and local storage
+  // (across visits, only with analytics consent).
+  function read(store, key) { try { return JSON.parse(store.getItem(key) || 'null'); } catch (e) { return null; } }
+  function write(store, key, val) { try { store.setItem(key, JSON.stringify(val)); } catch (e) {} }
+  function readVisit(key) { try { return read(sessionStorage, key); } catch (e) { return null; } }
+  function writeVisit(key, val) { try { write(sessionStorage, key, val); } catch (e) {} }
+  function readKept(key) { try { return read(localStorage, key); } catch (e) { return null; } }
+  function writeKept(key, val) { try { write(localStorage, key, val); } catch (e) {} }
+  function forgetKept() { try { localStorage.removeItem(K_FIRST); localStorage.removeItem(K_LAST); } catch (e) {} }
 
-  // Consent: nothing is read from or written to the device until the visitor has
-  // allowed analytics in the cookie banner (Shopify's customer privacy API). Until
-  // that API has loaded we treat the answer as "no".
   // true / false once Shopify's privacy API has answered; null while it has not
   // loaded yet, when we do not know either way.
   function consent() {
@@ -51,8 +59,7 @@
   function allowed() { return consent() === true; }
   function informative(t) { return !!(t && (t.ref || t.us || t.gclid || t.gbraid || t.wbraid || t.gad || t.fbclid || t.srsltid || t.oppref)); }
 
-  // How this page view arrived, from the address bar and referrer only. Held in
-  // memory; it is saved by sync() if and when analytics is allowed.
+  // How this page view arrived, from the address bar and referrer only.
   var arrival = (function () {
     var t = { ts: new Date().toISOString(), lp: location.pathname.slice(0, 200) };
     try {
@@ -68,29 +75,40 @@
     return t;
   })();
 
-  // Save this page view's arrival (once) when analytics is allowed; wipe everything
-  // when the visitor has said no, which also covers withdrawing consent.
-  var saved = false;
-  function sync() {
-    var c = consent();
-    // Not known yet (the privacy API loads after this script on every page): touch
-    // nothing. Wiping here would erase a consenting visitor's saved source on each
-    // page view, before the API has had the chance to say they consented.
-    if (c === null) return;
-    if (c === false) { forget(); saved = false; return; }
-    if (saved) return;
-    saved = true;
-    var first = read(K_FIRST);
-    if (first && first.ts && Date.now() - Date.parse(first.ts) > MAX_AGE_MS) first = null;
+  // 1. This visit. Recorded once per page view for every visitor.
+  var visitDone = false;
+  function syncVisit() {
+    if (visitDone) return; visitDone = true;
+    var first = readVisit(K_FIRST);
     if (informative(arrival)) {
       // A real arrival: always the latest touch; also the first touch if we had
       // none, or only knew "direct" (which tells us nothing).
-      write(K_LAST, arrival);
-      if (!informative(first)) write(K_FIRST, arrival);
+      writeVisit(K_LAST, arrival);
+      if (!informative(first)) writeVisit(K_FIRST, arrival);
     } else if (!first) {
-      write(K_FIRST, arrival); // typed the address / bookmark: direct
+      writeVisit(K_FIRST, arrival); // typed the address / bookmark: direct
     }
   }
+
+  // 2. Across visits. Only once the privacy API says analytics is allowed. While
+  // it has not answered yet (it loads after this script on every page) nothing
+  // kept is touched; on a definite "no" what was kept is deleted, which also
+  // covers a visitor withdrawing consent.
+  var keptDone = false;
+  function syncKept() {
+    var c = consent();
+    if (c === null) return;
+    if (c === false) { forgetKept(); keptDone = false; return; }
+    if (keptDone) return; keptDone = true;
+    var kept = readKept(K_FIRST);
+    if (kept && kept.ts && Date.now() - Date.parse(kept.ts) > MAX_AGE_MS) kept = null;
+    var first = readVisit(K_FIRST), last = readVisit(K_LAST);
+    // The earliest informative arrival wins; this visit's replaces a kept "direct".
+    if (!informative(kept) && first && (informative(first) || !kept)) writeKept(K_FIRST, first);
+    if (last) writeKept(K_LAST, last);
+  }
+  function sync() { syncVisit(); syncKept(); }
+
   // Shopify only loads its privacy API by itself when it shows the banner. Where
   // no banner is needed (or the visitor answered it on an earlier visit) we have
   // to ask for it, and Shopify's loader does not exist yet when this script runs
@@ -115,17 +133,17 @@
 
   function get() {
     trySync();
-    var out = {};
-    if (!allowed()) return out;
-    var first = read(K_FIRST), last = read(K_LAST);
+    var ok = allowed(), out = {};
+    var first = (ok && readKept(K_FIRST)) || readVisit(K_FIRST);
+    var last = (ok && readKept(K_LAST)) || readVisit(K_LAST);
     if (first) out.first = first; if (last) out.last = last;
     return out;
   }
 
   function track(type, extra) {
     try {
-      // Without analytics consent the enquiry is still counted, but anonymously:
-      // no source, no browser id, and no query string (it can carry ad click IDs).
+      // Without analytics consent the enquiry carries this visit's source but no
+      // browser id, so it cannot be linked to the same person's other visits.
       var ok = allowed();
       var body = { type: type, page: (ok ? location.pathname + location.search : location.pathname).slice(0, 300), source: get() };
       if (ok) { try { var cid = localStorage.getItem('ff_chat_cid'); if (cid) body.cid = cid; } catch (e) {} }
