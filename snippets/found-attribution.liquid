@@ -24,6 +24,20 @@
     window.FFSource.track(type, extra)     -> type: chat | offer | sourcing | consign | whatsapp
                                               extra: { email, phone, name, product, button }
 
+  Source on the order: when something is in the cart, the NAME of the channel
+  that brought the visitor (for example "Google free listing") is written onto
+  Shopify's cart as the attribute `ff_source`, and so arrives on the order. Only
+  the channel name: no click ID and no identifier. This is done for every
+  visitor, as statistical measurement of our own sales, and is described with an
+  opt-out in the privacy policy. Nothing new is stored on the device for it; the
+  cart is Shopify's own. "Buy it now" buttons skip the cart, so those orders do
+  not carry it.
+
+  Opting out: visiting any page with ?ff_source_optout=1 (the link in the
+  privacy policy), or a browser sending Global Privacy Control, switches all of
+  the above off for that browser: nothing is recorded, nothing is sent with an
+  enquiry, and the cart attribute is cleared. ?ff_source_optout=0 undoes it.
+
   Rendered once, in <head> of layout/theme.liquid.
 {%- endcomment -%}
 <script>
@@ -33,9 +47,27 @@
   var K_FIRST = 'ff_src_first', K_LAST = 'ff_src_last';
   var MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000; // a first touch older than this is forgotten
   var PRODUCT = {% if template.name == 'product' and product %}{{ product.title | json }}{% else %}''{% endif %};
+  // The cart as Shopify rendered this page: how many items, and the source already on it.
+  var CART_COUNT = {{ cart.item_count | default: 0 | json }};
+  var CART_SOURCE = {{ cart.attributes.ff_source | default: '' | json }};
+  var K_OPTOUT = 'ff_src_optout';
   // Our own pages, and checkout / payment hops, are not "where they came from".
   var NOT_A_SOURCE = /(^|\.)(found-fashion\.com|myshopify\.com|shopify\.com|shop\.app|paypal\.com|klarna\.com|stripe\.com|clearpay\.co\.uk|afterpay\.com)$/i;
   var PARAMS = { utm_source: 'us', utm_medium: 'um', utm_campaign: 'uc', gclid: 'gclid', gbraid: 'gbraid', wbraid: 'wbraid', gad_campaignid: 'gad', fbclid: 'fbclid', srsltid: 'srsltid', oppref: 'oppref' };
+
+  // Opt-out of all source measurement, remembered for this browser. Set by the
+  // link in the privacy policy, or implied by Global Privacy Control.
+  (function () {
+    try {
+      var m = location.search.match(/[?&]ff_source_optout=([01])(&|$)/);
+      if (m && m[1] === '1') localStorage.setItem(K_OPTOUT, '1');
+      if (m && m[1] === '0') localStorage.removeItem(K_OPTOUT);
+    } catch (e) {}
+  })();
+  function optedOut() {
+    try { if (navigator.globalPrivacyControl === true) return true; } catch (e) {}
+    try { return localStorage.getItem(K_OPTOUT) === '1'; } catch (e) { return false; }
+  }
 
   // Two stores: the tab's session storage (this visit only) and local storage
   // (across visits, only with analytics consent).
@@ -46,6 +78,7 @@
   function readKept(key) { try { return read(localStorage, key); } catch (e) { return null; } }
   function writeKept(key, val) { try { write(localStorage, key, val); } catch (e) {} }
   function forgetKept() { try { localStorage.removeItem(K_FIRST); localStorage.removeItem(K_LAST); } catch (e) {} }
+  function forgetVisit() { try { sessionStorage.removeItem(K_FIRST); sessionStorage.removeItem(K_LAST); } catch (e) {} }
 
   // true / false once Shopify's privacy API has answered; null while it has not
   // loaded yet, when we do not know either way.
@@ -107,7 +140,10 @@
     if (!informative(kept) && first && (informative(first) || !kept)) writeKept(K_FIRST, first);
     if (last) writeKept(K_LAST, last);
   }
-  function sync() { syncVisit(); syncKept(); }
+  function sync() {
+    if (optedOut()) { forgetVisit(); forgetKept(); return; }
+    syncVisit(); syncKept();
+  }
 
   // Shopify only loads its privacy API by itself when it shows the banner. Where
   // no banner is needed (or the visitor answered it on an earlier visit) we have
@@ -134,6 +170,7 @@
   function get() {
     trySync();
     var ok = allowed(), out = {};
+    if (optedOut()) return out;
     var first = (ok && readKept(K_FIRST)) || readVisit(K_FIRST);
     var last = (ok && readKept(K_LAST)) || readVisit(K_LAST);
     if (first) out.first = first; if (last) out.last = last;
@@ -144,7 +181,7 @@
     try {
       // Without analytics consent the enquiry carries this visit's source but no
       // browser id, so it cannot be linked to the same person's other visits.
-      var ok = allowed();
+      var ok = allowed() && !optedOut(); // opted out: counted with no source and no browser id
       var body = { type: type, page: (ok ? location.pathname + location.search : location.pathname).slice(0, 300), source: get() };
       if (ok) { try { var cid = localStorage.getItem('ff_chat_cid'); if (cid) body.cid = cid; } catch (e) {} }
       if (PRODUCT) body.product = PRODUCT;
@@ -182,6 +219,80 @@
   try {
     var nativeOpen = window.open;
     window.open = function (url) { try { if (isWaChat(url)) waTapped('Floating WhatsApp button'); } catch (e) {} return nativeOpen.apply(window, arguments); };
+  } catch (e) {}
+
+  // ---- Source on the order ----------------------------------------------------
+  // The channel's name for an arrival. Mirrors classify() in the admin
+  // (found-fashion-admin lib/attribution.ts); keep the two in step.
+  function titleCase(v) { return String(v).replace(/[-_.]+/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); }).trim(); }
+  function firstMatch(table, v) { for (var i = 0; i < table.length; i++) if (table[i][0].test(v)) return table[i][1]; return ''; }
+  var AI = [[/chatgpt|openai/, 'ChatGPT'], [/perplexity/, 'Perplexity'], [/claude|anthropic/, 'Claude'], [/gemini/, 'Gemini'], [/copilot/, 'Copilot']];
+  var SOCIAL = [[/instagram|(^|\W)ig($|\W)/, 'Instagram'], [/facebook|(^|\W)fb($|\W)|meta/, 'Facebook'], [/tiktok/, 'TikTok'], [/youtube/, 'YouTube'],
+    [/pinterest/, 'Pinterest'], [/(^|\W)(x|twitter|t\.co)($|\W)/, 'X'], [/linkedin/, 'LinkedIn'], [/whatsapp|wa\.me/, 'WhatsApp']];
+  var SEARCH = [[/(^|\.)google\./, 'Google'], [/(^|\.)bing\.com$/, 'Bing'], [/(^|\.)yahoo\./, 'Yahoo'], [/duckduckgo/, 'DuckDuckGo'], [/ecosia/, 'Ecosia'],
+    [/yandex/, 'Yandex'], [/baidu/, 'Baidu'], [/naver/, 'Naver'], [/qwant/, 'Qwant'], [/brave/, 'Brave'], [/startpage/, 'Startpage']];
+  var PAID = /^(cpc|ppc|paid|paidsearch|paid[-_ ]?social|paid[-_ ]?search|display|cpm|ads?)$/;
+  function channelName(t) {
+    if (!t) return '';
+    var us = (t.us || '').toLowerCase(), um = (t.um || '').toLowerCase(), uc = (t.uc || '').toLowerCase(), ref = (t.ref || '').toLowerCase();
+    var name;
+    if (t.gclid || t.gbraid || t.wbraid || t.gad) name = 'Google Ads';
+    else if (t.oppref) name = 'ChatGPT Ads';
+    else if ((name = firstMatch(AI, us) || firstMatch(AI, ref))) { /* unpaid AI assistant */ }
+    else if (t.srsltid || (us === 'google' && (um === 'product_sync' || uc === 'sag_organic'))) name = 'Google free listing';
+    else {
+      var social = firstMatch(SOCIAL, us) || firstMatch(SOCIAL, ref);
+      var engine = firstMatch(SEARCH, ref);
+      if (PAID.test(um)) name = (social === 'Facebook' || social === 'Instagram') ? 'Meta Ads' : (social || (us ? titleCase(us) : 'Paid')) + ' Ads';
+      else if (um === 'email' || /klaviyo|shopify_email|newsletter/.test(us)) name = 'Email';
+      else if (social) name = social;
+      else if (us) name = titleCase(us);
+      else if (engine) name = engine + ' search';
+      else if (ref) name = ref.replace(/^www\./, '');
+      else name = 'Direct';
+    }
+    // It ends up on an order, so allow plain characters only.
+    return String(name).replace(/[^A-Za-z0-9 .\-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  }
+
+  var cartSource = CART_SOURCE, cartHasItems = CART_COUNT > 0;
+  function writeCart(value) {
+    try {
+      var root = (window.Shopify && window.Shopify.routes && window.Shopify.routes.root) || '/';
+      fetch(root + 'cart/update.js', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', keepalive: true,
+        body: JSON.stringify({ attributes: { ff_source: value } }) }).catch(function () {});
+    } catch (e) {}
+  }
+  // Put the channel's name on the cart once there is something in it. The first
+  // informative channel stays; a "Direct" already there is replaced by a better one.
+  function stampCart() {
+    try {
+      if (!cartHasItems) return;
+      if (optedOut()) { if (cartSource) { cartSource = ''; writeCart(''); } return; }
+      var src = get();
+      var name = channelName(src.first || arrival);
+      if (!name) return;
+      if (cartSource && !(cartSource === 'Direct' && name !== 'Direct')) return;
+      cartSource = name; writeCart(name);
+    } catch (e) {}
+  }
+  stampCart();
+  document.addEventListener('visitorConsentCollected', stampCart);
+  // Items added without a page load: watch the theme's own add-to-cart requests.
+  function isCartAdd(url) { return /\/cart\/add(\.js)?(\?|$)/.test(String(url || '')); }
+  function added() { cartHasItems = true; setTimeout(stampCart, 60); }
+  try {
+    var nativeFetch = window.fetch;
+    if (nativeFetch) window.fetch = function (input) {
+      var p = nativeFetch.apply(this, arguments);
+      try { if (isCartAdd(typeof input === 'string' ? input : input && input.url)) p.then(function (r) { if (r && r.ok) added(); }).catch(function () {}); } catch (e) {}
+      return p;
+    };
+    var xhrOpen = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      try { if (isCartAdd(url)) this.addEventListener('load', function () { if (this.status >= 200 && this.status < 300) added(); }); } catch (e) {}
+      return xhrOpen.apply(this, arguments);
+    };
   } catch (e) {}
 
   window.FFSource = { get: get, track: track };
